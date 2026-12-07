@@ -123,6 +123,19 @@ export function parseVersionLine(line) {
   return m ? { version: m[1], built: m[2] } : null;
 }
 
+// The hub model a version is for: what follows its last '-' ("0.30-revC" -> "revC",
+// the 3.5" hub's "0.30-revC35" -> "revC35"). Each model's firmware drives its own
+// screen: another model's leaves the screen dark, so the page never writes it.
+// An unknown version (no answer, a hub before v0.18) is not refused.
+export function hubModel(version) {
+  const m = /-([A-Za-z0-9]+)$/.exec(String(version || ""));
+  return m ? m[1] : "";
+}
+export function sameModel(hubVersion, releaseVersion) {
+  const a = hubModel(hubVersion), b = hubModel(releaseVersion);
+  return !a || !b || a === b;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Another program has the hub's port open (a serial monitor such as the Arduino
@@ -195,6 +208,108 @@ export async function readHubVersion(port, { timeoutMs = 9000, now = () => Date.
     await port.close();
   }
   return result;
+}
+
+// ---------------------------------------------------------------- the hub's log (v0.31)
+// From v0.31 the hub keeps a log in its flash: what it noticed (tags moving and
+// resting, mornings, restarts) with the time, for weeks or months. It stays in
+// the hub. The page reads it only when someone presses "Save the hub's log",
+// and saves it as a file on this computer; it never goes anywhere by itself.
+//   'L dump':  "LOG,begin,fw=..,kb=<used>,..", every line oldest first, "LOG,end,lines=N"
+//   'L clear': "LOG,clearing,N%" ... "LOG,cleared"
+// A hub before v0.31 answers "# ? for help"; a hub without the log's flash
+// partition "# no log: ...".
+
+// "0.31-revC" and later have the log
+export function hasHubLog(version) {
+  const m = /^(\d+)\.(\d+)/.exec(String(version || ""));
+  return !!m && (Number(m[1]) > 0 || Number(m[2]) >= 31);
+}
+
+// "tiri-hub-log-2026-12-07-1305.txt" (this computer's local time)
+export function hubLogFileName(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return "tiri-hub-log-" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + ".txt";
+}
+
+// One serial conversation: open, send cmd (again every resendMs until the answer
+// starts, as the hub may be restarting when the port opens), hand each line to
+// onLine until it returns something other than undefined, close. Gives up when
+// nothing arrives for quietMs (startMs before the answer starts).
+async function hubTalk(port, cmd, onLine, { startMs, quietMs, resendMs = 2500, now = () => Date.now() }) {
+  resendMs = resendMs || 2500;
+  await port.open({ baudRate: 115200, bufferSize: 65536 });
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const writer = port.writable.getWriter();
+  const reader = port.readable.getReader();
+  let buf = "", started = false, lastData = now(), nextSend = 0;
+  const startEnd = now() + startMs;
+  const markStarted = () => { started = true; };
+  try {
+    while (started ? now() - lastData < quietMs : now() < startEnd) {
+      if (!started && now() >= nextSend) { await writer.write(enc.encode(cmd + "\n")); nextSend = now() + resendMs; }
+      const r = await Promise.race([reader.read(), sleep(250).then(() => null)]);
+      if (r === null) continue;
+      if (r.done) return undefined;
+      lastData = now();
+      buf += dec.decode(r.value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).replace(/\r$/, ""); buf = buf.slice(i + 1);
+        const x = onLine(line, markStarted);
+        if (x !== undefined) return x;
+      }
+    }
+    return undefined;
+  } finally {
+    try { await reader.cancel(); } catch (e) {}
+    reader.releaseLock();
+    writer.releaseLock();
+    await port.close();
+  }
+}
+
+// Reads the whole log. progress(fraction) while it comes in.
+//   {lines: [...the hub's lines, LOG,begin to LOG,end...], count, complete, fw}
+//   {none: true, old}  this hub keeps no log (old: from before v0.31)
+//   null               no answer
+// complete: the hub's own count (LOG,end,lines=N) matches what arrived.
+export async function readHubLog(port, { progress = () => {}, startMs = 9000, quietMs = 8000, resendMs, now } = {}) {
+  const lines = [];
+  let fw = "", expect = 0, got = 0, inLog = false;
+  const r = await hubTalk(port, "L dump", (line, started) => {
+    if (!inLog) {
+      const b = /^LOG,begin,fw=([^,]*)(?:,kb=(\d+))?/.exec(line);
+      if (b) { inLog = true; started(); fw = b[1]; expect = Number(b[2] || 0) * 1024 * 1.1; lines.push(line); progress(0); return undefined; }
+      if (line.includes("? for help")) return { none: true, old: true };
+      if (line.startsWith("# no log")) return { none: true, old: false };
+      return undefined;                                        // the hub's other output before the answer
+    }
+    lines.push(line);
+    const e = /^LOG,end,lines=(\d+)/.exec(line);
+    if (e) {
+      const count = lines.length - 2;
+      return { lines, count, complete: count === Number(e[1]), fw };
+    }
+    got += line.length + 1;
+    if (expect) progress(Math.min(0.99, got / expect));
+    return undefined;
+  }, { startMs, quietMs, resendMs, now });
+  if (r) return r;
+  if (inLog) return { lines, count: lines.length - 1, complete: false, fw };   // it stopped halfway: what came
+  return null;
+}
+
+// Erases the log. progress(fraction) while the hub works. true: erased; false: the
+// hub said it can't (no log); null: no answer, or it stopped answering.
+export async function clearHubLog(port, { progress = () => {}, startMs = 9000, quietMs = 30000, resendMs, now } = {}) {
+  const r = await hubTalk(port, "L clear", (line, started) => {
+    if (line.startsWith("LOG,clearing")) { started(); const m = /,(\d+)%/.exec(line); if (m) progress(Number(m[1]) / 100); return undefined; }
+    if (line.startsWith("LOG,cleared")) { progress(1); return true; }
+    if (line.includes("? for help") || line.startsWith("# no log")) return false;
+    return undefined;
+  }, { startMs, quietMs, resendMs, now });
+  return r === undefined ? null : r;
 }
 
 // ---------------------------------------------------------------- flashing

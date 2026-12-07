@@ -106,6 +106,7 @@
   .tech { margin-top: 28px; }
   .tech summary { cursor: pointer; color: var(--dim); font-size: 14px; }
   .tech button { margin: 10px 0 0; }
+  .logbtns { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 0; }
   pre { font: 12px/1.4 ui-monospace, Menlo, monospace; background: var(--card); border: 1px solid var(--line);
         border-radius: 10px; padding: 10px; max-height: 260px; overflow: auto; white-space: pre-wrap; }
   .small { font-size: 13px; color: var(--dim); }

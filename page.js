@@ -1,7 +1,7 @@
 // page.js — the update page (index.html). A file of its own, so the page's
 // Content-Security-Policy can forbid inline scripts.
 import { ESPLoader, Transport } from "./vendor/esptool-js-0.6.1/bundle.js";
-import { readLatest, loadRelease, readHubVersion, flashHub, browserSupport, portBusy } from "./flash.js?v=7aceeff607";
+import { readLatest, loadRelease, readHubVersion, flashHub, browserSupport, portBusy, sameModel, hasHubLog, hubLogFileName, readHubLog, clearHubLog } from "./flash.js?v=9846091a80";
 
 const $ = (id) => document.getElementById(id);
 const show = (id, on = true) => $(id).classList.toggle("hidden", !on);
@@ -123,6 +123,15 @@ $("connect").onclick = async () => {
     return;
   }
   log("Hub says: " + JSON.stringify(v));
+  logReady(v);
+  if (v && v.version && !sameModel(v.version, release.version)) {   // another hub model (e.g. the 3.5" screen)
+    $("connect").textContent = "Connected";
+    stepState("s1", "done"); stepState("s2", "done");
+    note("cnote", "bad", "<b>This update is for a different kind of hub.</b> Yours runs " + v.version +
+         ", and this one would leave its screen dark, so it isn't offered. Nothing was changed.");
+    $("update").disabled = true;
+    return;
+  }
   show("unote", false);
   show("calm");
   $("connect").textContent = "Connected";
@@ -152,10 +161,12 @@ $("update").onclick = async () => {
     $("progtext").textContent = "Restarting your hub…";
     await new Promise((r) => setTimeout(r, 2500));
     const again = (await findPortAgain(10000)) || port;
+    port = again;                                          // the log buttons talk to the hub through it
     $("progtext").textContent = "Checking…";
     let v = null;
     try { v = await readHubVersion(again, { timeoutMs: 12000, setClock: true }); } catch (e) { log("version after: " + e.message); }
     log("Hub says after the update: " + JSON.stringify(v));
+    logReady(v);
     show("prog", false);
     show("cnote", false);
     if (v && v.version === release.version) {
@@ -177,12 +188,80 @@ $("update").onclick = async () => {
     else note("unote", "bad", "<b>The update stopped before it finished.</b> Nothing is lost. " +
               "Unplug the hub, plug it back in and press Connect again.");
     // start over from Connect: the port may be gone after a failed write
+    logReady(null);
     $("update").textContent = "Update now";
     show("cnote", false);
     $("connect").textContent = "Connect";
     $("connect").disabled = false;
     stepState("s2", "now"); stepState("s3", "");          // plain, not dimmed: the message in it must read clearly
   }
+};
+
+// ---------------------------------------------------------------- the hub's log (v0.31)
+// Under "Having trouble?": only for when we ask for it. Read over USB when the
+// button is pressed, saved as a file on this computer (flash.js readHubLog).
+function logReady(v) {
+  const has = !!(v && hasHubLog(v.version));
+  $("savelog").disabled = !has;
+  $("clearlog").disabled = !has;
+  $("logstate").textContent = has ? "Your hub is connected." :
+    v && (v.version || v.old) ? "Your hub's version doesn't keep a log yet. It will once it's updated." :
+    "First connect your hub above (step 2), then come back here.";
+}
+
+// the other buttons wait while the log is read or erased
+function holdButtons() {
+  const ids = ["connect", "update", "savelog", "clearlog"];
+  const was = ids.map((id) => $(id).disabled);
+  ids.forEach((id) => { $(id).disabled = true; });
+  return () => ids.forEach((id, i) => { $(id).disabled = was[i]; });
+}
+
+function saveFile(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+const LOGLOST = "<b>The hub stopped answering.</b> Unplug it, plug it back in, press Connect again and try once more.";
+
+$("savelog").onclick = async () => {
+  const letGo = holdButtons();
+  note("lognote", "info", "Reading the log…");
+  try {
+    const r = await readHubLog(port, { progress: (f) => { $("lognote").textContent = "Reading the log… " + Math.round(f * 100) + " %"; } });
+    log("Hub log: " + (r ? (r.none ? "none" + (r.old ? " (before v0.31)" : "") : r.count + " lines" + (r.complete ? "" : ", incomplete")) : "no answer"));
+    if (!r) note("lognote", "bad", LOGLOST);
+    else if (r.none) note("lognote", "info", r.old ? "Your hub's version doesn't keep a log yet. It will once it's updated."
+                                                    : "Your hub has no room for a log. Updating it from this page sets that up.");
+    else {
+      const d = new Date(), name = hubLogFileName(d);
+      saveFile(name, "# Tiri hub log, saved " + d.toString() + "\n" + r.lines.join("\n") + "\n");
+      note("lognote", "good", "<b>Saved.</b> The file is called " + name + " (" + r.count.toLocaleString() + " entries)." +
+           (r.complete ? "" : " The end didn't come through, but everything before it is in the file."));
+    }
+  } catch (e) {
+    log("Hub log: " + (e && e.message ? e.message : e));
+    note("lognote", "bad", portBusy(e) ? BUSY : LOGLOST);
+  } finally { letGo(); }
+};
+
+$("clearlog").onclick = async () => {
+  if (!confirm("Erase your hub's log? It can't be brought back.\n\nYour tags, names and settings stay as they are.")) return;
+  const letGo = holdButtons();
+  note("lognote", "info", "Erasing… The hub's screen may pause until it's done.");
+  try {
+    const r = await clearHubLog(port, { progress: (f) => { $("lognote").textContent = "Erasing… " + Math.round(f * 100) + " %. The hub's screen may pause until it's done."; } });
+    log("Hub log erase: " + r);
+    if (r === true) note("lognote", "good", "<b>The log is erased.</b> The hub starts a new one from now on.");
+    else if (r === false) note("lognote", "info", "Your hub has no log to erase.");
+    else note("lognote", "bad", LOGLOST);
+  } catch (e) {
+    log("Hub log erase: " + (e && e.message ? e.message : e));
+    note("lognote", "bad", portBusy(e) ? BUSY : LOGLOST);
+  } finally { letGo(); }
 };
 
 $("copylog").onclick = async () => {

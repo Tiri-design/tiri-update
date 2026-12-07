@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <title>Tiri hub update</title>
-<link rel="stylesheet" href="page.css?v=108488f17b">
+<link rel="stylesheet" href="page.css?v=12981c02fe">
 </head>
 <body>
 <header class="top"><span class="brand">Tiri</span><span class="brand-sub">Hub update</span></header>
@@ -16,14 +16,12 @@
   <p class="lead">It takes about two minutes. Your tags, names and weekly plan stay just as they are.</p>
   <p class="meta"><span class="chip none" id="latest">Looking for the latest version…</span></p>
 
-  <details class="whatsnew hidden" id="whatsnew" data-for="0.30-revC">
+  <details class="whatsnew hidden" id="whatsnew" data-for="0.31-revC">
     <summary>What's new in this version</summary>
     <ul>
-      <li>Updating all your tags at once is easier. Shake them near the hub and it starts by itself,
-          showing how far along each tag is.</li>
-      <li>A tag with a low battery waits for a fresh one before it's updated, so a tired battery
-          can't leave it stuck.</li>
-      <li>Packing at the door opens the list on its own, and the hub shows when the bag is being moved.</li>
+      <li>Your hub now keeps a log of what it notices, like when tags move and when it restarts.
+          It stays in the hub. If something doesn't work as it should, we may ask you to save it for us
+          (see <q>Having trouble?</q> below).</li>
     </ul>
   </details>
 
@@ -122,6 +120,19 @@
       <p>Older hubs can't take the file yet. Update once from this page in Chrome, Edge or Firefox; after that
          the file works too. You'll find the version at the bottom of the hub's Settings.</p>
     </details>
+    <details id="logdetails">
+      <summary>We asked for your hub's log</summary>
+      <p>Your hub keeps a log of what it noticed, like when tags moved and when it restarted, with the times.
+         It helps us see what went wrong. It stays in the hub until you save it here.</p>
+      <p id="logstate">First connect your hub above (step 2), then come back here.</p>
+      <div class="logbtns">
+        <button id="savelog" class="quiet" type="button" disabled>Save the hub's log</button>
+        <button id="clearlog" class="quiet" type="button" disabled>Erase the log</button>
+      </div>
+      <div id="lognote" class="note hidden" role="status"></div>
+      <p class="hint">Saving makes a file on this computer, like any download. Nothing is sent anywhere.
+         Email it to us at <a href="mailto:hello@tiri-launchpad.com">hello@tiri-launchpad.com</a> if you like.</p>
+    </details>
     <details>
       <summary>Still stuck?</summary>
       <p>Write to us at <a href="mailto:hello@tiri-launchpad.com">hello@tiri-launchpad.com</a>. If you can,
@@ -137,6 +148,6 @@
 </main>
 <footer>Tiri · <a href="legal.html">Privacy &amp; contact</a> · <a href="licenses.html">Open-source licences</a></footer>
 
-<script type="module" src="page.js?v=5a6353457d"></script>
+<script type="module" src="page.js?v=72e81293fa"></script>
 </body>
 </html>
